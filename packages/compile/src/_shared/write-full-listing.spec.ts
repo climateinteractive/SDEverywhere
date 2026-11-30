@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Climate Interactive / New Venture Fund
 
-import * as fs from 'node:fs'
+import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { writeFullListing } from './write-full-listing'
 
@@ -95,6 +96,31 @@ describe('writeFullListing', () => {
       }
     }
     expect(writeAndRead(full)).toBe(JSON.stringify(full, null, 2))
+  })
+
+  it('should finish writing the listing after a short write', () => {
+    const full: FullListing = {
+      dimensions: [{ id: 'é∑'.repeat(40) }],
+      variables: [],
+      varInstances: {}
+    }
+    const writeSync = fs.writeSync
+    const shortWrite = vi.spyOn(fs, 'writeSync').mockImplementationOnce((fd, data) => {
+      const bytes = Buffer.from(data)
+      // End the first write in the middle of a multibyte character.
+      const byteCount = bytes.indexOf(Buffer.from('é')) + 1
+      expect(byteCount).toBeGreaterThan(1)
+      return writeSync(fd, bytes, 0, byteCount, null)
+    })
+    syncBuiltinESMExports()
+
+    try {
+      expect(writeAndRead(full)).toBe(JSON.stringify(full, null, 2))
+      expect(shortWrite).toHaveBeenCalledTimes(2)
+    } finally {
+      shortWrite.mockRestore()
+      syncBuiltinESMExports()
+    }
   })
 
   it('should match JSON.stringify(full, null, 2) for a listing larger than the flush threshold', () => {

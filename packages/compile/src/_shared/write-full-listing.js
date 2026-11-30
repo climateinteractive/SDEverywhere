@@ -32,7 +32,8 @@ export function writeFullListing(pathname, full) {
 
   const flush = () => {
     if (buffer.length > 0) {
-      fs.writeSync(fd, buffer)
+      // Write all UTF-8 bytes even if the filesystem accepts only part of a write.
+      fs.writeFileSync(fd, Buffer.from(buffer, 'utf8'))
       buffer = ''
     }
   }
