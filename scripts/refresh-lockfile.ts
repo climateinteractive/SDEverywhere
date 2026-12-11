@@ -22,9 +22,14 @@
 //
 // The first form requires the GitHub CLI (`gh`) to be installed and authenticated.
 //
+// The script operates on the nearest `pnpm-lock.yaml` at or above the current directory
+// (and reads the Dependabot alerts for the git repository containing it), so it can also be
+// used on other repos by running it from there, for example:
+//   cd ../antlr4-vensim && ../SDEverywhere/scripts/refresh-lockfile.ts
+//
 
 import { execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -310,14 +315,40 @@ export function findVulnerablePackageNames(lock: Lockfile, alerts: DependabotAle
 }
 
 /**
- * Read the open Dependabot alerts for this repository using the GitHub CLI.
+ * Find the nearest directory at or above the given directory that contains a
+ * `pnpm-lock.yaml` file (i.e., the root of the pnpm workspace).
+ *
+ * @param startDir The directory at which to start searching.
+ *
+ * @returns The directory containing the lockfile, or undefined if there is none.
+ */
+export function findLockfileDir(startDir: string): string | undefined {
+  let dir = resolvePath(startDir)
+  for (;;) {
+    if (existsSync(resolvePath(dir, 'pnpm-lock.yaml'))) {
+      return dir
+    }
+    const parentDir = dirname(dir)
+    if (parentDir === dir) {
+      return undefined
+    }
+    dir = parentDir
+  }
+}
+
+/**
+ * Read the open Dependabot alerts for the repository containing the given directory
+ * using the GitHub CLI.
+ *
+ * @param projDir The directory in the repository.
  *
  * @returns The alerts.
  *
  * @throws An error if the GitHub CLI is unavailable or the request fails.
  */
-function readDependabotAlerts(): DependabotAlert[] {
+function readDependabotAlerts(projDir: string): DependabotAlert[] {
   const json = execFileSync('gh', ['api', 'repos/:owner/:repo/dependabot/alerts', '--paginate'], {
+    cwd: projDir,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024
   })
@@ -329,7 +360,12 @@ function main(): void {
   const dryRun = args.includes('--dry-run')
   const requestedNames = args.filter(arg => !arg.startsWith('--'))
 
-  const projDir = resolvePath(dirname(fileURLToPath(import.meta.url)), '..')
+  const projDir = findLockfileDir(process.cwd())
+  if (projDir === undefined) {
+    console.error('No pnpm-lock.yaml found in the current directory or any parent directory')
+    process.exit(1)
+  }
+  console.log(`Using lockfile in ${projDir}`)
   const lockPath = resolvePath(projDir, 'pnpm-lock.yaml')
   const lock = parseYaml(readFileSync(lockPath, 'utf8')) as Lockfile
 
@@ -338,7 +374,7 @@ function main(): void {
     names = requestedNames
   } else {
     console.log('Reading Dependabot alerts...')
-    const alerts = readDependabotAlerts()
+    const alerts = readDependabotAlerts(projDir)
     names = findVulnerablePackageNames(lock, alerts)
     const openCount = alerts.filter(alert => alert.state === 'open').length
     console.log(`Found ${openCount} open alerts covering ${names.length} installed packages`)
@@ -377,6 +413,7 @@ function main(): void {
   execFileSync('pnpm', ['install', '--fix-lockfile'], { cwd: projDir, stdio: 'inherit' })
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Compare real paths so that this also works when the script is run via a symlink
+if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   main()
 }

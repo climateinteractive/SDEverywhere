@@ -1,8 +1,13 @@
 // Copyright (c) 2026 Climate Interactive / New Venture Fund
 
-import { describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join as joinPath } from 'node:path'
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import {
+  findLockfileDir,
   findVulnerablePackageNames,
   removePackagesFromLockfile,
   type DependabotAlert,
@@ -207,5 +212,38 @@ describe('findVulnerablePackageNames', () => {
   it('should handle scoped package names', () => {
     const names = findVulnerablePackageNames(lockfile(), [alert(1, '@testing-library/svelte', '<= 5.2.8')])
     expect(names).toEqual(['@testing-library/svelte'])
+  })
+})
+
+describe('findLockfileDir', () => {
+  let rootDir: string
+
+  beforeEach(() => {
+    rootDir = realpathSync(mkdtempSync(joinPath(tmpdir(), 'refresh-lockfile-')))
+  })
+
+  afterEach(() => {
+    rmSync(rootDir, { recursive: true, force: true })
+  })
+
+  it('should return the start directory when it contains a lockfile', () => {
+    writeFileSync(joinPath(rootDir, 'pnpm-lock.yaml'), '')
+    expect(findLockfileDir(rootDir)).toBe(rootDir)
+  })
+
+  it('should return the nearest ancestor directory that contains a lockfile', () => {
+    writeFileSync(joinPath(rootDir, 'pnpm-lock.yaml'), '')
+    const nestedDir = joinPath(rootDir, 'packages', 'foo')
+    mkdirSync(nestedDir, { recursive: true })
+    expect(findLockfileDir(nestedDir)).toBe(rootDir)
+  })
+
+  it('should return undefined when no ancestor contains a lockfile', () => {
+    const nestedDir = joinPath(rootDir, 'packages', 'foo')
+    mkdirSync(nestedDir, { recursive: true })
+    // The temp directory could in theory live under a directory with a lockfile, so
+    // only assert that nothing inside the temp directory was found
+    const found = findLockfileDir(nestedDir)
+    expect(found === undefined || !found.startsWith(rootDir)).toBe(true)
   })
 })
